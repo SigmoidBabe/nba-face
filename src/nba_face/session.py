@@ -55,20 +55,20 @@ class FaceSession:
 
         timestamp = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         event_faces = []
-        for identity, episode in list(self.episodes.items()):
+        for employee_id, episode in list(self.episodes.items()):
             if now - episode["last_seen"] >= self.person_event_timeout:
                 face = {**episode["face"], "event_type": "event_timeout",
                         "episode_id": episode["episode_id"],
                         "first_recognition": episode["first_recognition"],
                         "last_recognition": episode["last_recognition"]}
                 event_faces.append(face)
-                del self.episodes[identity]
-        for identity in dict.fromkeys(f["identity_id"] for f in faces if f["identity_id"] is not None):
-            face = next(f for f in faces if f["identity_id"] == identity)
-            episode = self.episodes.get(identity)
+                del self.episodes[employee_id]
+        for employee_id in dict.fromkeys(f["employee_id"] for f in faces if f["employee_id"] is not None):
+            face = next(f for f in faces if f["employee_id"] == employee_id)
+            episode = self.episodes.get(employee_id)
             if episode is None:
                 episode = {"episode_id": str(uuid4()), "first_recognition": timestamp}
-                self.episodes[identity] = episode
+                self.episodes[employee_id] = episode
                 episode.update(last_seen=now, last_recognition=timestamp, face=face)
                 event_face = {**face, "event_type": "start", "episode_id": episode["episode_id"],
                               "first_recognition": timestamp, "last_recognition": timestamp}
