@@ -392,11 +392,9 @@ requires a host that invokes `process_batch`; the package does not buffer frames
 past the host call or change host scheduling.
 
 Sessions support full-frame recognition with per-session `similarity_threshold`
-overriding the runtime default (0.6). Higher cosine similarity is better. Matches
-below threshold have null `identity_id`, `employee_id`, `image_url`, and `pose`;
-their nearest similarity is retained. Empty galleries return unmatched faces.
+overriding the runtime default (0.6). Higher cosine similarity is better. Faces with missing, nonfinite, or below-threshold similarity are omitted from snapshots and events. Empty galleries return no recognized faces.
 Periodic mode emits snapshots at `output.interval` seconds, including empty
-scenes. Event mode emits when a known identity appears or reappears after absence.
+scenes. Event mode emits start and timeout events for recognition episodes, controlled by `config.person_event_timeout` (default 5 seconds).
 Snapshots are returned every processed frame. Zones are rejected.
 
 Snapshots contain `faces_count` and `faces`, each with `box` (source-frame xyxy),
@@ -459,5 +457,44 @@ Database failures propagate to the host rather than reporting unknown faces.
 The implementation follows the [Zvec Python collection API](https://zvec.org/api-reference/python/collection/).
 Reinstall the package to install the Zvec dependency, update the registry, and
 restart the host. PostgreSQL connection settings are no longer used. Existing
-PostgreSQL identities are not migrated automatically; re-enroll the gallery or
-import compatible embeddings separately before switching production traffic.
+PostgreSQL identities are not migrated automatically. Use the offline migration
+below before switching production traffic, or re-enroll the gallery.
+
+### Migrate PostgreSQL identities to Zvec
+
+The standalone `scripts/migrate_identities.py` requires Python 3.10+ on Linux.
+Install its two dependencies and pass the source database URL directly; installing
+the nba-face package or its GPU dependencies is not required:
+
+```bash
+pip install 'zvec>=0.8.1,<0.9' 'psycopg[binary]>=3.1,<4'
+python3 scripts/migrate_identities.py --database-url 'postgresql://user:password@localhost/database' --path /var/lib/cv-demo/nba-face/identity.zvec --dry-run
+python3 scripts/migrate_identities.py --database-url 'postgresql://user:password@localhost/database' --path /var/lib/cv-demo/nba-face/identity.zvec
+```
+
+Use `--batch-size N` to change the default of 500 rows per batch.
+
+Stop PostgreSQL identity writes and all workers using the destination before the
+actual import. The local owner exits 30 seconds after its last client disconnects;
+the script refuses to open the collection while its lock is held. Keep source
+writes stopped until traffic has switched to Zvec. The script reads
+`public.identity` in a read-only repeatable-read transaction using a server-side
+cursor. The dry run validates every source row without opening or creating the
+destination.
+
+The importer preserves row IDs, employee IDs, image paths, pose/type, and soft
+deletions, converts timestamps to epoch milliseconds, and normalizes 512D
+embeddings with the same normalization and validation as the runtime. Naive PostgreSQL timestamps are
+interpreted as UTC. IDs must be positive and no larger than `2**53 - 1` to survive
+the runtime's protobuf transport. NULL metadata or timestamps, NULL embeddings,
+and zero, nonfinite, or incorrectly sized embeddings stop the import with the
+source identity ID. All rows, including deleted identities, are validated.
+Image files are referenced by their existing paths; copy them separately if
+moving hosts. Use embeddings from the same recognition model as the destination.
+
+Each batch is flushed to disk. A failure can leave earlier batches and some rows
+from the failing write committed. Existing destination IDs cause an error by
+default. To resume a partial import, rerun with `--upsert`; this replaces matching
+IDs with the source data, including their deletion state. Use this only while
+PostgreSQL remains authoritative. Destination IDs absent from PostgreSQL remain
+untouched. Verify the completed import before switching production traffic.

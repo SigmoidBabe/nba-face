@@ -1,6 +1,8 @@
 """Session thresholds, snapshots and periodic/appearance event delivery."""
 import math
 import time
+from datetime import datetime, timezone
+from uuid import uuid4
 
 
 def similarity_threshold(value):
@@ -18,6 +20,11 @@ class FaceSession:
         if session.get("zones"):
             raise ValueError("Face recognition supports full-frame sessions; omit zones")
         self.threshold = similarity_threshold(session.get("config", {}).get("similarity_threshold", threshold))
+        timeout = session.get("config", {}).get("person_event_timeout", 5)
+        if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
+                or not math.isfinite(timeout) or timeout < 0):
+            raise ValueError("config.person_event_timeout must be finite and non-negative")
+        self.person_event_timeout = float(timeout)
         output = session.get("output", {})
         self.mode = output.get("mode", "periodic")
         if self.mode not in ("event", "periodic"):
@@ -28,7 +35,7 @@ class FaceSession:
             raise ValueError("output.interval must be finite and non-negative")
         self.interval = float(interval)
         self.last_emit = float("-inf")
-        self.previous = set()
+        self.episodes = {}
 
     def process(self, candidates):
         faces = []
@@ -36,15 +43,38 @@ class FaceSession:
             face = dict(candidate)
             similarity = face["similarity"]
             if similarity is None or not math.isfinite(similarity) or similarity < self.threshold:
-                for key in ("identity_id", "employee_id", "image_url", "pose"):
-                    face[key] = None
+                continue
             faces.append(face)
         snapshot = {"faces_count": len(faces), "faces": faces}
-        current = {f["identity_id"] for f in faces if f["identity_id"] is not None}
         now = time.monotonic()
-        emit = (now - self.last_emit >= self.interval if self.mode == "periodic"
-                else bool(current - self.previous))
-        self.previous = current
-        if emit:
-            self.last_emit = now
-        return {"snapshot": snapshot, "events": [{"data": snapshot}] if emit else []}
+        if self.mode == "periodic":
+            emit = now - self.last_emit >= self.interval
+            if emit:
+                self.last_emit = now
+            return {"snapshot": snapshot, "events": [{"data": snapshot}] if emit else []}
+
+        timestamp = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        event_faces = []
+        for identity, episode in list(self.episodes.items()):
+            if now - episode["last_seen"] >= self.person_event_timeout:
+                face = {**episode["face"], "event_type": "event_timeout",
+                        "episode_id": episode["episode_id"],
+                        "first_recognition": episode["first_recognition"],
+                        "last_recognition": episode["last_recognition"]}
+                event_faces.append(face)
+                del self.episodes[identity]
+        for identity in dict.fromkeys(f["identity_id"] for f in faces if f["identity_id"] is not None):
+            face = next(f for f in faces if f["identity_id"] == identity)
+            episode = self.episodes.get(identity)
+            if episode is None:
+                episode = {"episode_id": str(uuid4()), "first_recognition": timestamp}
+                self.episodes[identity] = episode
+                episode.update(last_seen=now, last_recognition=timestamp, face=face)
+                event_face = {**face, "event_type": "start", "episode_id": episode["episode_id"],
+                              "first_recognition": timestamp, "last_recognition": timestamp}
+                event_faces.append(event_face)
+            else:
+                episode.update(last_seen=now, last_recognition=timestamp, face=face)
+        events = ([{"data": {"faces_count": len(event_faces), "faces": event_faces}}]
+                  if event_faces else [])
+        return {"snapshot": snapshot, "events": events}

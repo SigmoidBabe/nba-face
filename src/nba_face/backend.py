@@ -185,7 +185,14 @@ class FaceBackend:
                 boxes, _ = self._detections(prediction, frame, transform,
                                             max_faces=max(2, self.max_faces))
                 if len(boxes) != 1:
-                    raise ValueError("Registration image must contain exactly one encodable face")
+                    height, width = image.shape[:2]
+                    raise ValueError(
+                        "Registration image must contain exactly one encodable face: "
+                        f"detected {len(boxes)} faces after filtering and NMS "
+                        f"(image={width}x{height}, face_label={self.face_label!r}, "
+                        f"score_threshold={self.score}, minimum_face_size={self.minimum_area}, "
+                        f"iou_threshold={self.iou})"
+                    )
                 height, width = image.shape[:2]
                 if crop_type == "full":
                     bounds = (0, 0, width, height)
@@ -207,7 +214,10 @@ class FaceBackend:
                     raise ValueError("ArcFace must output 512D embeddings for identity.embedding")
                 norm = cp.linalg.norm(embedding)
                 if not bool(cp.isfinite(embedding).all() & cp.isfinite(norm) & (norm > 0)):
-                    raise ValueError("Registration image must contain exactly one encodable face")
+                    raise ValueError(
+                        "Registration image contains one detected face, but ArcFace returned "
+                        "an invalid embedding (non-finite values or zero norm)"
+                    )
                 return cp.asnumpy(embedding / norm).tolist(), bounds
             finally:
                 cp.cuda.get_current_stream().synchronize()
