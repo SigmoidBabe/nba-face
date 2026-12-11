@@ -14,8 +14,8 @@ def similarity_threshold(value):
 
 
 def drawing_boxes(faces):
-    return [{"box": face["box"], **({"label": str(face["employee_id"])}
-                                   if face["employee_id"] is not None else {})}
+    return [{"box": face["box"], **({"label": str(face["identity_id"])}
+                                   if face["identity_id"] is not None else {})}
             for face in faces]
 
 
