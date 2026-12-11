@@ -10,6 +10,10 @@ are preserved.
     "faces_count": 1,
     "faces": [
       {
+        "event_type": "start",
+        "episode_id": "a107c6cf-c134-4f8e-9284-b53c4a360b45",
+        "first_recognition": "2026-11-13T08:27:19.503Z",
+        "last_recognition": "2026-11-13T08:27:19.503Z",
         "box": [100, 80, 220, 240],
         "confidence": 0.95,
         "face_area": 19200.0,
@@ -34,12 +38,15 @@ are preserved.
 ```
 
 The host supplies the envelope metadata and uses the runtime event's `data`
-snapshot as `event_payload`.
+data as `event_payload`. Periodic event data is a snapshot; event-mode data contains affected episode entries.
 
 | Payload field | Meaning |
 | --- | --- |
-| `faces_count` | Number of entries in `faces`, including unmatched faces. Detections with invalid embeddings are omitted. |
-| `faces` | All current face results, including previously present and unmatched faces. |
+| `faces_count` | Number of entries in `faces`. |
+| `faces` | Current recognized faces in periodic mode; affected episode entries in event mode. |
+| `faces[].event_type` | `start` or `event_timeout` in event mode. |
+| `faces[].episode_id` | Unique ID shared by an episode’s start and timeout entries. |
+| `faces[].first_recognition`, `faces[].last_recognition` | UTC processing timestamps for the first and latest recognition in the episode. |
 | `faces[].box` | Integer source-frame coordinates `[x1, y1, x2, y2]`. |
 | `faces[].confidence` | Face detector confidence, independent of recognition similarity. |
 | `faces[].face_area` | Box area in square pixels, computed before coordinates are converted to integers. |
@@ -48,15 +55,10 @@ snapshot as `event_payload`.
 | `faces[].identity_id` | Matched registration row ID, or `null`. |
 | `faces[].employee_id` | Matched employee ID, or `null`. |
 | `faces[].image_url` | Matched enrollment image reference, or `null`. Package registrations store a filesystem path. |
-| `faces[].similarity` | Nearest cosine similarity, including scores below the session threshold, or `null` when no match exists. |
+| `faces[].similarity` | Nearest cosine similarity, at or above the session threshold. |
 | `faces[].pose` | Matched registration's stored `type`, or `null`. Package registration stores `front`; inference does not estimate pose. |
 
-When similarity is absent, nonfinite, or below the session threshold,
-`identity_id`, `employee_id`, `image_url`, and `pose` are `null`.
-An empty scene has `"event_payload": {"faces_count": 0, "faces": []}` and can
-emit in periodic mode. Event mode emits only when a recognized identity appears
-or reappears after absence. Face recognition uses the full frame and does not
-include people counts or zones.
+Faces with missing, nonfinite, or below-threshold similarity are omitted. An empty scene can emit in periodic mode. Event mode tracks episodes by employee ID and emits starts and timeouts; timeout entries use the last recognized face data. Multiple registrations for an employee share an episode, and faces without an employee ID do not start one. Face recognition uses the full frame and does not include people counts or zones.
 
 See [Recognition sessions and events](session_event.md) for session configuration
 and emission behavior.

@@ -13,6 +13,12 @@ def similarity_threshold(value):
     return float(value)
 
 
+def drawing_boxes(faces):
+    return [{"box": face["box"], **({"label": str(face["employee_id"])}
+                                   if face["employee_id"] is not None else {})}
+            for face in faces]
+
+
 class FaceSession:
     def __init__(self, session, threshold):
         if session["capability"] != "face.recognition":
@@ -26,6 +32,9 @@ class FaceSession:
             raise ValueError("config.person_event_timeout must be finite and non-negative")
         self.person_event_timeout = float(timeout)
         output = session.get("output", {})
+        self.nonevent_metadata = output.get("nonevent_metadata", False)
+        if not isinstance(self.nonevent_metadata, bool):
+            raise ValueError("output.nonevent_metadata must be a boolean")
         self.mode = output.get("mode", "periodic")
         if self.mode not in ("event", "periodic"):
             raise ValueError("output.mode must be event or periodic")
@@ -45,13 +54,18 @@ class FaceSession:
             if similarity is None or not math.isfinite(similarity) or similarity < self.threshold:
                 continue
             faces.append(face)
-        snapshot = {"faces_count": len(faces), "faces": faces}
+        result = {"events": [], "frame_boxes": drawing_boxes(
+            faces if self.mode == "periodic" else [face for face in faces if face["employee_id"] is not None])}
+        if self.nonevent_metadata:
+            result["snapshot"] = {"faces_count": len(faces), "faces": faces}
         now = time.monotonic()
         if self.mode == "periodic":
             emit = now - self.last_emit >= self.interval
             if emit:
                 self.last_emit = now
-            return {"snapshot": snapshot, "events": [{"data": snapshot}] if emit else []}
+                result["events"] = [{"data": {"faces_count": len(faces), "faces": faces},
+                                     "boxes": drawing_boxes(faces)}]
+            return result
 
         timestamp = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         event_faces = []
@@ -75,6 +89,8 @@ class FaceSession:
                 event_faces.append(event_face)
             else:
                 episode.update(last_seen=now, last_recognition=timestamp, face=face)
-        events = ([{"data": {"faces_count": len(event_faces), "faces": event_faces}}]
+        events = ([{"data": {"faces_count": len(event_faces), "faces": event_faces},
+                    "boxes": drawing_boxes([face for face in event_faces if face["event_type"] == "start"])}]
                   if event_faces else [])
-        return {"snapshot": snapshot, "events": events}
+        result["events"] = events
+        return result
