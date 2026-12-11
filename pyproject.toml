@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nba-face"
-version = "0.2.1"
+version = "0.3.1"
 description = "CUDA TensorRT face recognition runtime with Zvec vector search"
 requires-python = ">=3.10"
 dependencies = ["cupy-cuda12x>=13,<14", "tensorrt>=8.6,<11", "zvec>=0.8.1,<0.9",
